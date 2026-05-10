@@ -123,8 +123,8 @@
 ## 7. 后续流程（本仓库）
 
 1. 用户审阅本规范文件。  
-2. 使用 **writing-plans** 技能生成实现计划（工程脚手架、依赖选型、里程碑）。  
-3. 实现阶段再拆具体 crate 结构、所选图片库（如 `image`、`mozjpeg`、WebP/AVIF 绑定等）与 UI 细节。
+2. ~~使用 **writing-plans** 技能生成实现计划~~ **已完成**：`docs/superpowers/plans/2026-05-10-mankr-origami.md`。  
+3. 按该计划实现；crate 细节与编码器选型以计划 Task 12 为准迭代。
 
 ---
 
@@ -136,3 +136,4 @@
 | 2026-05-10 | 前端工程：Vite 8 + shadcn/ui + Tailwind CSS（初始化时锁定最新稳定版） |
 | 2026-05-10 | 包管理指定 pnpm；Tailwind CSS 指定 **v4**（与 v3 配置不混用） |
 | 2026-05-10 | UI **强制直接使用 shadcn/ui**；禁止首版并行引入整包式 UI 库作为基座 |
+| 2026-05-10 | 实现计划：`docs/superpowers/plans/2026-05-10-mankr-origami.md` |
