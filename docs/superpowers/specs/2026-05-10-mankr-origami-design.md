@@ -21,7 +21,7 @@
 | 有损/无损 | **C**：两种能力都要 |
 | 数据边界 | **C**：首版本地为主，云端不强制、后续再定 |
 | 分发 | **C**：暂不锁定渠道；优先实现快、能力上限高 |
-| 技术栈 | **Tauri 2**，Rust 核心；前端 **React 19** + **Vite 8** + **shadcn/ui** + **Tailwind CSS**（见 §3.4） |
+| 技术栈 | **Tauri 2**，Rust 核心；前端 **React 19** + **Vite 8** + **shadcn/ui** + **Tailwind CSS v4**；包管理与脚本统一 **pnpm**（见 §3.4） |
 | MVP 格式 | **A**：JPEG、PNG、WebP（有损 + 无损）；**HEIC 下一版** |
 
 ### 1.3 非目标（MVP 刻意不做）
@@ -65,9 +65,10 @@
 
 ### 3.4 前端工程与 UI 栈
 
+- **包管理器**：**pnpm**（`pnpm-lock.yaml` 纳入版本控制）。安装依赖、运行 dev/build、CI 与 Tauri 前端相关脚本均以 pnpm 为准；避免在同一仓库混用 npm/yarn 导致锁文件分叉。
 - **构建与开发**：**Vite 8** 作为开发与打包工具（与 Tauri 前端集成方式在实现计划中按官方模板对齐）。
-- **组件库**：**shadcn/ui**（基于 Radix UI 与 Tailwind 的可复制组件模式），用于表单、按钮、列表、对话框等桌面端常用控件，保持与系统窗口/chrome 协调的自定义主题。
-- **样式**：**Tailwind CSS** 使用**项目初始化时 npm 上的最新稳定主版本**（实现脚手架时执行 `npm info tailwindcss version` 或等价方式锁定写入 `package.json`，后续升级走明确变更记录，避免「latest」漂移不可复现）。
+- **组件库**：**shadcn/ui**（基于 Radix UI 与 Tailwind 的可复制组件模式），用于表单、按钮、列表、对话框等桌面端常用控件，保持与系统窗口/chrome 协调的自定义主题；初始化与升级组件时以 **pnpm dlx** / 官方 CLI 指引为准。
+- **样式**：**Tailwind CSS v4**（`tailwindcss` 主版本 4.x，具体补丁版本写入 `package.json` 锁定）。配置方式遵循 v4（如 `@import "tailwindcss"` / `@tailwindcss/vite` 等与脚手架一致），不在仓库内混用 v3 配置形态。
 - **约束**：业务布局与两栏/三栏状态机仍以产品 §2 为准；shadcn 仅加速实现，不引入第二套设计体系并行。
 
 ---
@@ -133,3 +134,4 @@
 |------|------|
 | 2026-05-10 | 初版定稿：需求澄清 + 架构 + MVP 范围 + 输出策略（默认与源同目录；固定目录记住路径；未配置固定目录时回退与源同目录） |
 | 2026-05-10 | 前端工程：Vite 8 + shadcn/ui + Tailwind CSS（初始化时锁定最新稳定版） |
+| 2026-05-10 | 包管理指定 pnpm；Tailwind CSS 指定 **v4**（与 v3 配置不混用） |
