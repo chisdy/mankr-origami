@@ -9,7 +9,10 @@ export type WorkspaceMode = 'lossless' | 'convert'
 type AppShellProps = {
   mode: WorkspaceMode
   onModeChange: (mode: WorkspaceMode) => void
-  hasActiveJobs: boolean
+  /** 是否显示右侧队列栏（有进行中任务时必为 true；Tauri 下只要有任务也显示以便操作） */
+  queueVisible: boolean
+  /** 侧栏副标题，如「含进行中任务」 */
+  queueSubtitle?: string
   /** 开发时用于验证三栏；接入真实队列后由后端状态驱动 */
   onToggleDemoActiveJobs?: () => void
   main: ReactNode
@@ -19,7 +22,8 @@ type AppShellProps = {
 export function AppShell({
   mode,
   onModeChange,
-  hasActiveJobs,
+  queueVisible,
+  queueSubtitle = '统一队列',
   onToggleDemoActiveJobs,
   main,
   queue,
@@ -66,7 +70,7 @@ export function AppShell({
                 className="w-full"
                 onClick={onToggleDemoActiveJobs}
               >
-                {hasActiveJobs ? '隐藏队列栏' : '预览三栏（演示）'}
+                {queueVisible ? '隐藏队列栏' : '预览三栏（演示）'}
               </Button>
             </div>
           </>
@@ -77,14 +81,14 @@ export function AppShell({
         <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
           {main}
         </main>
-        {hasActiveJobs ? (
+        {queueVisible ? (
           <aside
             className="flex min-h-0 w-[min(100%,20rem)] shrink-0 flex-col border-l border-border bg-muted/30"
             aria-label="任务队列"
           >
             <div className="border-b border-border px-3 py-2">
               <p className="text-sm font-medium">任务队列</p>
-              <p className="text-xs text-muted-foreground">统一队列 · 进行中</p>
+              <p className="text-xs text-muted-foreground">{queueSubtitle}</p>
             </div>
             <ScrollArea className="min-h-0 flex-1">{queue}</ScrollArea>
           </aside>
