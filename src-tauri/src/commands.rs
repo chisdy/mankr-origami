@@ -1,11 +1,14 @@
 use crate::models::{Job, JobId, JobKind, JobOptions};
 use crate::queue::JobQueue;
+use crate::settings::{OutputMode, OutputSettings, OutputSettingsSnapshot};
 use serde::Deserialize;
 use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, State};
+use tauri_plugin_fs::FsExt;
 
 pub struct AppState {
     pub queue: Mutex<JobQueue>,
+    pub settings: Mutex<OutputSettings>,
 }
 
 /// 与前端 `invoke('enqueue_paths', { payload })` 对齐
@@ -20,9 +23,61 @@ pub struct EnqueuePayload {
 
 fn emit_queue_updated(app: &AppHandle, queue: &JobQueue) -> Result<(), String> {
     let jobs: Vec<Job> = queue.jobs().to_vec();
-    app
-        .emit("queue-updated", jobs)
+    app.emit("queue-updated", jobs)
         .map_err(|e| format!("emit queue-updated: {e}"))
+}
+
+fn emit_settings_updated(app: &AppHandle, settings: &OutputSettings) -> Result<(), String> {
+    let snap = OutputSettingsSnapshot::from(settings);
+    app.emit("settings-updated", snap)
+        .map_err(|e| format!("emit settings-updated: {e}"))
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetOutputPayload {
+    pub mode: OutputMode,
+    pub fixed_directory: Option<String>,
+}
+
+#[tauri::command]
+pub fn get_output_settings(state: State<AppState>) -> Result<OutputSettingsSnapshot, String> {
+    let settings = state.settings.lock().map_err(|e| e.to_string())?;
+    Ok(OutputSettingsSnapshot::from(&*settings))
+}
+
+#[tauri::command]
+pub fn set_output_settings(
+    app: AppHandle,
+    state: State<AppState>,
+    payload: SetOutputPayload,
+) -> Result<(), String> {
+    let mut settings = state.settings.lock().map_err(|e| e.to_string())?;
+    match payload.mode {
+        OutputMode::AlongsideSource => {
+            settings.mode = OutputMode::AlongsideSource;
+            settings.fixed_directory = None;
+        }
+        OutputMode::FixedDirectory => {
+            settings.mode = OutputMode::FixedDirectory;
+            let dir = payload.fixed_directory.and_then(|s| {
+                let t = s.trim();
+                if t.is_empty() {
+                    None
+                } else {
+                    Some(t.to_string())
+                }
+            });
+            if let Some(ref path) = dir {
+                app.fs_scope()
+                    .allow_directory(std::path::PathBuf::from(path), true)
+                    .map_err(|e| e.to_string())?;
+            }
+            settings.fixed_directory = dir;
+        }
+    }
+    emit_settings_updated(&app, &settings)?;
+    Ok(())
 }
 
 #[tauri::command]

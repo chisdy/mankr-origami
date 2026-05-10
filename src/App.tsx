@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Separator } from '@/components/ui/separator'
 import { useJobQueue } from '@/hooks/use-job-queue'
+import { useOutputSettings } from '@/hooks/use-output-settings'
 import type { Job, JobStatus } from '@/types/job'
 import { jobCanRetry, jobIsRunning, jobIsTerminal } from '@/types/job'
 
@@ -97,6 +98,7 @@ function App() {
   const [mode, setMode] = useState<WorkspaceMode>('lossless')
   const [demoHasActiveJobs, setDemoHasActiveJobs] = useState(false)
 
+  const output = useOutputSettings()
   const queueBridge = useJobQueue()
   const {
     jobs,
@@ -172,6 +174,59 @@ function App() {
           <p className="text-xs">参数与输出选项将出现在此处</p>
         </CardContent>
       </Card>
+
+      {isTauri ? (
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">输出位置</CardTitle>
+            <CardDescription>
+              与产品规范一致：默认与源文件同目录；固定目录未选择前仍按同目录处理。
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="flex flex-col gap-3 text-sm">
+            <div className="flex flex-wrap gap-2">
+              <Button
+                type="button"
+                size="sm"
+                variant={
+                  output.settings.mode === 'alongsideSource' ? 'secondary' : 'outline'
+                }
+                onClick={() => void output.setAlongsideSource()}
+              >
+                与源文件同目录
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant={
+                  output.settings.mode === 'fixedDirectory' ? 'secondary' : 'outline'
+                }
+                onClick={() => void output.setFixedDirectoryModePending()}
+              >
+                固定输出目录
+              </Button>
+            </div>
+            {output.settings.mode === 'fixedDirectory' ? (
+              <div className="flex flex-col gap-2 rounded-md border border-dashed border-border p-3">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="default"
+                  className="w-fit"
+                  onClick={() => void output.pickFixedDirectory()}
+                >
+                  选择文件夹…
+                </Button>
+                <p className="break-all text-xs text-muted-foreground">
+                  {output.settings.fixedDirectory
+                    ? `当前：${output.settings.fixedDirectory}`
+                    : '尚未选择目录（写入时将回退为与源同目录）'}
+                </p>
+              </div>
+            ) : null}
+          </CardContent>
+        </Card>
+      ) : null}
     </div>
   )
 

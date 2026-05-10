@@ -146,11 +146,7 @@ mod tests {
     #[test]
     fn enqueue_then_start_complete_success() {
         let mut q = JobQueue::new();
-        let id = q.enqueue(
-            "/tmp/a.png".into(),
-            JobKind::Lossless,
-            sample_opts(),
-        );
+        let id = q.enqueue("/tmp/a.png".into(), JobKind::Lossless, sample_opts());
         assert!(matches!(q.job(&id).unwrap().status, JobStatus::Queued));
         assert!(!q.has_active_jobs());
 
@@ -161,7 +157,8 @@ mod tests {
         ));
         assert!(q.has_active_jobs());
 
-        q.complete_success(&id, Some("/tmp/a_opt.png".into())).unwrap();
+        q.complete_success(&id, Some("/tmp/a_opt.png".into()))
+            .unwrap();
         assert!(matches!(
             q.job(&id).unwrap().status,
             JobStatus::Succeeded {
