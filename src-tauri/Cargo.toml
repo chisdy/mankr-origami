@@ -20,6 +20,8 @@ tauri-build = { version = "2.6.1" }
 [dependencies]
 serde_json = "1.0"
 serde = { version = "1.0", features = ["derive"] }
+thiserror = "2"
+uuid = { version = "1", features = ["v4", "serde"] }
 log = "0.4"
 tauri = { version = "2.11.1" }
 tauri-plugin-log = "2"
