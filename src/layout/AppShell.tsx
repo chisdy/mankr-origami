@@ -1,98 +1,145 @@
 import type { ReactNode } from 'react'
+import { HugeiconsIcon } from '@hugeicons/react'
+import { CogIcon, Exchange01Icon, MagicWand01Icon } from '@hugeicons/core-free-icons'
 import { Button } from '@/components/ui/button'
 import { ScrollArea } from '@/components/ui/scroll-area'
-import { Separator } from '@/components/ui/separator'
 import { cn } from '@/lib/utils'
 
 export type WorkspaceMode = 'lossless' | 'convert'
 
+export type ShellPage = 'import' | 'settings'
+
 type AppShellProps = {
   mode: WorkspaceMode
   onModeChange: (mode: WorkspaceMode) => void
-  /** 是否显示右侧队列栏（有进行中任务时必为 true；Tauri 下只要有任务也显示以便操作） */
-  queueVisible: boolean
-  /** 侧栏副标题，如「含进行中任务」 */
+  shellPage: ShellPage
+  onShellPageChange: (page: ShellPage) => void
+  /** 任务区副标题 */
   queueSubtitle?: string
-  /** 开发时用于验证三栏；接入真实队列后由后端状态驱动 */
-  onToggleDemoActiveJobs?: () => void
-  main: ReactNode
-  queue: ReactNode
+  /** 导入页：上 — 添加图片 */
+  importPane: ReactNode
+  /** 导入页：下 — 当前模式任务列表 */
+  taskPane: ReactNode
+  /** 设置页：右侧整栏 */
+  settingsPane: ReactNode
 }
 
 export function AppShell({
   mode,
   onModeChange,
-  queueVisible,
-  queueSubtitle = '统一队列',
-  onToggleDemoActiveJobs,
-  main,
-  queue,
+  shellPage,
+  onShellPageChange,
+  queueSubtitle = '当前模式下的任务',
+  importPane,
+  taskPane,
+  settingsPane,
 }: AppShellProps) {
+  const goImport = (next: WorkspaceMode) => {
+    onModeChange(next)
+    onShellPageChange('import')
+  }
+
   return (
-    <div className="flex h-screen w-full overflow-hidden bg-background text-foreground">
-      <aside
-        className={cn(
-          'flex w-56 shrink-0 flex-col border-r border-border bg-card',
-        )}
-      >
-        <div className="px-4 py-3">
-          <p className="text-sm font-semibold tracking-tight">mankr origami</p>
-          <p className="text-xs text-muted-foreground">本地图片处理</p>
+    <div className="origami-canvas flex h-screen w-full overflow-hidden text-foreground">
+      <aside className="origami-rail flex w-[13.5rem] shrink-0 flex-col border-r border-border/50 sm:w-56">
+        <div className="shrink-0 border-b border-border/50 px-4 py-5">
+          <p className="font-display text-2xl font-bold tracking-tight text-foreground">折纸</p>
+          <p className="mt-1 font-sans text-xs font-medium text-muted-foreground">
+            mankr · 本地图片处理
+          </p>
         </div>
-        <Separator />
-        <nav className="flex flex-col gap-1 p-2" aria-label="主功能">
+
+        <nav className="flex flex-col gap-1 p-2" aria-label="主菜单">
           <Button
             type="button"
-            variant={mode === 'lossless' ? 'secondary' : 'ghost'}
-            className="justify-start"
-            onClick={() => onModeChange('lossless')}
+            variant="ghost"
+            className={cn(
+              'h-11 justify-start gap-2 rounded-lg px-3 font-sans text-sm font-medium',
+              shellPage === 'import' && mode === 'lossless'
+                ? 'origami-nav-active text-foreground'
+                : 'text-muted-foreground hover:bg-muted/50 hover:text-foreground',
+            )}
+            aria-current={shellPage === 'import' && mode === 'lossless' ? 'page' : undefined}
+            onClick={() => goImport('lossless')}
           >
+            <HugeiconsIcon icon={MagicWand01Icon} size={18} aria-hidden={true} className="shrink-0" />
             无损压缩
           </Button>
           <Button
             type="button"
-            variant={mode === 'convert' ? 'secondary' : 'ghost'}
-            className="justify-start"
-            onClick={() => onModeChange('convert')}
+            variant="ghost"
+            className={cn(
+              'h-11 justify-start gap-2 rounded-lg px-3 font-sans text-sm font-medium',
+              shellPage === 'import' && mode === 'convert'
+                ? 'origami-nav-active text-foreground'
+                : 'text-muted-foreground hover:bg-muted/50 hover:text-foreground',
+            )}
+            aria-current={shellPage === 'import' && mode === 'convert' ? 'page' : undefined}
+            onClick={() => goImport('convert')}
           >
+            <HugeiconsIcon icon={Exchange01Icon} size={18} aria-hidden={true} className="shrink-0" />
             格式转换
           </Button>
         </nav>
+
         <div className="min-h-0 flex-1" aria-hidden />
-        {import.meta.env.DEV && onToggleDemoActiveJobs ? (
-          <>
-            <Separator />
-            <div className="p-2">
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                className="w-full"
-                onClick={onToggleDemoActiveJobs}
-              >
-                {queueVisible ? '隐藏队列栏' : '预览三栏（演示）'}
-              </Button>
-            </div>
-          </>
-        ) : null}
+
+        <div className="shrink-0 border-t border-border/50 p-2">
+          <Button
+            type="button"
+            variant="ghost"
+            className={cn(
+              'h-11 w-full justify-start gap-2 rounded-lg px-3 font-sans text-sm font-medium',
+              shellPage === 'settings'
+                ? 'origami-nav-active text-foreground'
+                : 'text-muted-foreground hover:bg-muted/50 hover:text-foreground',
+            )}
+            aria-current={shellPage === 'settings' ? 'page' : undefined}
+            onClick={() => onShellPageChange('settings')}
+          >
+            <HugeiconsIcon icon={CogIcon} size={18} aria-hidden={true} className="shrink-0" />
+            设置
+          </Button>
+        </div>
       </aside>
 
-      <div className="flex min-h-0 min-w-0 flex-1">
-        <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-          {main}
-        </main>
-        {queueVisible ? (
-          <aside
-            className="flex min-h-0 w-[min(100%,20rem)] shrink-0 flex-col border-l border-border bg-muted/30"
-            aria-label="任务队列"
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+        {shellPage === 'settings' ? (
+          <main
+            id="workspace-main"
+            className="min-h-0 flex-1 overflow-y-auto"
+            tabIndex={-1}
+            aria-labelledby="settings-heading"
           >
-            <div className="border-b border-border px-3 py-2">
-              <p className="text-sm font-medium">任务队列</p>
-              <p className="text-xs text-muted-foreground">{queueSubtitle}</p>
-            </div>
-            <ScrollArea className="min-h-0 flex-1">{queue}</ScrollArea>
-          </aside>
-        ) : null}
+            {settingsPane}
+          </main>
+        ) : (
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+            <section
+              className="origami-import-deck shrink-0 px-4 py-4 sm:px-6 sm:py-5"
+              aria-labelledby="import-card-title"
+            >
+              <div className="mx-auto w-full max-w-3xl">{importPane}</div>
+            </section>
+            <aside
+              className="origami-fold-panel flex min-h-0 min-w-0 flex-1 flex-col"
+              aria-labelledby="task-panel-title"
+            >
+              <div className="shrink-0 border-b border-border/40 px-4 py-3 sm:px-6">
+                <h2
+                  id="task-panel-title"
+                  className="font-display text-sm font-semibold tracking-tight text-foreground"
+                >
+                  任务进度
+                </h2>
+                <p className="mt-0.5 font-sans text-xs text-muted-foreground">
+                  {queueSubtitle}
+                </p>
+              </div>
+              <ScrollArea className="min-h-0 flex-1">{taskPane}</ScrollArea>
+            </aside>
+          </div>
+        )}
       </div>
     </div>
   )

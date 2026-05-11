@@ -1,15 +1,36 @@
-import { useCallback, useState } from 'react'
-import { AppShell, type WorkspaceMode } from '@/layout/AppShell'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { invoke } from '@tauri-apps/api/core'
+import { listen, type UnlistenFn } from '@tauri-apps/api/event'
+import { HugeiconsIcon } from '@hugeicons/react'
+import {
+  Cancel01Icon,
+  InboxIcon,
+  PlayIcon,
+  Refresh01Icon,
+} from '@hugeicons/core-free-icons'
+import { AppShell, type ShellPage, type WorkspaceMode } from '@/layout/AppShell'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
-import { Separator } from '@/components/ui/separator'
+import { Progress } from '@/components/ui/progress'
+import { ImageImportCard } from '@/features/jobs/ImageImportCard'
+import { SettingsPage } from '@/features/settings/SettingsPage'
+import { defaultConvertOptions, defaultLosslessOptions } from '@/features/jobs/JobOptionsPanel'
 import { useJobQueue } from '@/hooks/use-job-queue'
 import { useOutputSettings } from '@/hooks/use-output-settings'
-import type { Job, JobStatus } from '@/types/job'
-import { jobCanRetry, jobIsRunning, jobIsTerminal } from '@/types/job'
+import type { Job, JobOptions, JobStatus } from '@/types/job'
+import {
+  isRecord,
+  jobCanRetry,
+  jobFailedMessage,
+  jobIsRunning,
+  jobIsSucceeded,
+  jobIsTerminal,
+  jobSucceededOutputPath,
+} from '@/types/job'
+import { cn } from '@/lib/utils'
 
-function statusLabel(s: JobStatus): string {
+function statusLabel(s: JobStatus | null | undefined): string {
+  if (s == null || typeof s !== 'object') return '未知'
   if ('queued' in s) return '排队中'
   if ('running' in s) return '进行中'
   if ('succeeded' in s) return '已完成'
@@ -18,233 +39,381 @@ function statusLabel(s: JobStatus): string {
   return '未知'
 }
 
+/** 成功但未写出文件时（无损「体积未减小」）避免被误认为失败 */
+function jobStatusBadgeText(job: Job): string {
+  if (
+    jobIsSucceeded(job) &&
+    jobSucceededOutputPath(job) === null &&
+    job.kind === 'lossless'
+  ) {
+    return '已完成 · 未写入新文件'
+  }
+  return statusLabel(job.status)
+}
+
+function formatBytes(n: number | null | undefined): string {
+  if (n == null || !Number.isFinite(n) || n < 0) return '—'
+  const units = ['B', 'KB', 'MB', 'GB'] as const
+  let v = n
+  let i = 0
+  while (v >= 1024 && i < units.length - 1) {
+    v /= 1024
+    i += 1
+  }
+  const digits = i === 0 ? 0 : 1
+  return `${v.toFixed(digits)} ${units[i]}`
+}
+
+/** 相对输入体积的节省比例（百分比），与常见「压缩率」口语一致 */
+function compressionPercentSaved(
+  inputBytes: number | null | undefined,
+  outputBytes: number | null | undefined,
+): string | null {
+  if (
+    inputBytes == null ||
+    outputBytes == null ||
+    !Number.isFinite(inputBytes) ||
+    !Number.isFinite(outputBytes) ||
+    inputBytes <= 0
+  ) {
+    return null
+  }
+  if (outputBytes >= inputBytes) return '0%'
+  const pct = (1 - outputBytes / inputBytes) * 100
+  return `${pct.toFixed(1)}%`
+}
+
+function runningProgressPercent(status: JobStatus | unknown): number {
+  if (!isRecord(status) || !('running' in status)) return 0
+  const inner = (status as { running?: { progress?: unknown } }).running
+  if (!isRecord(inner)) return 0
+  const p = inner.progress
+  if (p == null || typeof p !== 'number' || !Number.isFinite(p)) return 0
+  return Math.round(Math.min(1, Math.max(0, p)) * 100)
+}
+
 function JobRow({
   job,
   onCancel,
   onRetry,
-  onDevStart,
+  onStart,
+  onStillSaveLossless,
 }: {
   job: Job
   onCancel: (id: string) => void
-  onRetry: (id: string) => void
-  onDevStart: (id: string) => void
+  onRetry: (id: string, options?: JobOptions) => void
+  onStart: (id: string) => void
+  onStillSaveLossless?: (job: Job) => void
 }) {
   const running = jobIsRunning(job)
   const terminal = jobIsTerminal(job)
+  const srcFmt = job.sourceFormatLabel?.trim()
+  const tgtFmt = job.targetFormatLabel?.trim()
+
+  const inputB = job.inputSizeBytes ?? null
+  const succeeded = jobIsSucceeded(job)
+  const succOutPath = succeeded ? jobSucceededOutputPath(job) : undefined
+  const outputB = succeeded ? (job.outputSizeBytes ?? null) : null
+  const savedPct = compressionPercentSaved(inputB, outputB)
+  const showSkippedLine = succeeded && succOutPath === null
+  const failMsg = jobFailedMessage(job)
+
+  const pathId = `job-path-${job.id}`
+  const progressPct = runningProgressPercent(job.status)
+
   return (
-    <div className="rounded-md border border-border bg-card p-2 text-xs">
+    <article
+      className={cn(
+        'origami-glass rounded-xl p-3.5 text-xs transition-shadow duration-200 motion-reduce:transition-none',
+        running && 'origami-job-running',
+      )}
+      aria-busy={running}
+      aria-labelledby={pathId}
+    >
       <div className="flex items-center justify-between gap-2">
-        <Badge variant="outline" className="shrink-0 font-normal">
-          {statusLabel(job.status)}
-        </Badge>
-        <span className="truncate text-muted-foreground" title={job.id}>
-          {job.id.slice(0, 8)}…
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Badge
+            variant="outline"
+            className="shrink-0 border-primary/35 bg-primary/10 font-sans font-medium text-foreground"
+          >
+            {jobStatusBadgeText(job)}
+          </Badge>
+          <Badge
+            variant="secondary"
+            className="shrink-0 border border-border/60 bg-muted/60 font-sans text-xs font-medium"
+          >
+            {job.kind === 'lossless' ? '无损' : '转换'}
+          </Badge>
+        </div>
+        <span
+          className="truncate font-mono text-[10px] text-muted-foreground tabular-nums tracking-wide"
+          title={String(job.id)}
+        >
+          {String(job.id).slice(0, 8)}
+          {String(job.id).length > 8 ? '…' : ''}
         </span>
       </div>
-      <p className="mt-1 break-all text-foreground" title={job.inputPath}>
+      {running ? (
+        <div className="mt-2.5 space-y-1.5">
+          <div className="flex items-center justify-between gap-2 font-sans text-xs text-muted-foreground">
+            <span>进度</span>
+            <span className="tabular-nums text-foreground">{progressPct}%</span>
+          </div>
+          <Progress
+            className="h-2 rounded-md"
+            value={progressPct}
+            aria-label={`处理进度 ${progressPct}%`}
+          />
+        </div>
+      ) : null}
+      <p
+        id={pathId}
+        className="mt-2 break-all font-sans text-sm leading-snug text-foreground"
+        title={job.inputPath}
+      >
         {job.inputPath}
       </p>
-      <div className="mt-2 flex flex-wrap gap-1">
+      {srcFmt &&
+      tgtFmt &&
+      (job.kind === 'convert' || srcFmt !== tgtFmt) ? (
+        <p className="mt-1 font-sans text-xs text-muted-foreground">
+          {job.kind === 'convert' ? '转换格式（前 → 后）' : '格式'}：{srcFmt} →{' '}
+          {tgtFmt}
+        </p>
+      ) : null}
+      <p className="mt-1 font-sans text-xs text-muted-foreground">
+        <span className="text-foreground/90">原始</span> {formatBytes(inputB)}
+        {' · '}
+        <span className="text-foreground/90">输出</span>{' '}
+        {succeeded
+          ? showSkippedLine
+            ? job.kind === 'lossless'
+              ? '无（体积未减小）'
+              : '无输出文件'
+            : formatBytes(outputB)
+          : running
+            ? '…'
+            : '—'}
+        {' · '}
+        <span className="text-foreground/90">压缩率</span>{' '}
+        {succeeded
+          ? showSkippedLine
+            ? '0%（无新文件）'
+            : savedPct ?? '—'
+          : running
+            ? '…'
+            : '—'}
+      </p>
+      {showSkippedLine && job.kind === 'lossless' ? (
+        <div className="mt-2 space-y-2">
+          <p className="rounded-lg border border-border/60 bg-muted/30 px-2.5 py-2 font-sans text-xs leading-relaxed text-muted-foreground">
+            无损任务仅在重新编码后体积更小时才写入带 _origami 后缀的新文件。本次结果未小于原文件，因此未生成新文件，源文件未被修改。若需要强制另存为其它格式，请在左侧菜单切换到「格式转换」。
+          </p>
+          {!job.options.losslessWriteEvenIfLarger && onStillSaveLossless ? (
+            <button
+              type="button"
+              className="font-sans text-xs text-primary underline decoration-primary/40 underline-offset-2 hover:decoration-primary"
+              onClick={() => onStillSaveLossless(job)}
+            >
+              仍要保存文件
+            </button>
+          ) : null}
+        </div>
+      ) : showSkippedLine ? (
+        <p className="mt-1 font-sans text-xs text-muted-foreground">
+          任务已完成，但未生成输出路径（非预期情况时可重试或反馈）。
+        </p>
+      ) : null}
+      {failMsg ? (
+        <p
+          role="alert"
+          className="mt-2 rounded-lg border border-destructive/40 bg-destructive/10 px-2.5 py-2 font-sans text-xs leading-relaxed text-destructive"
+          title={failMsg}
+        >
+          失败原因：{failMsg}
+        </p>
+      ) : null}
+      <div className="mt-3 flex flex-wrap gap-2">
         {!running && !terminal ? (
           <>
             <Button
               type="button"
               size="sm"
               variant="secondary"
-              className="h-7 text-[11px]"
-              onClick={() => onDevStart(job.id)}
+              onClick={() => onStart(job.id)}
             >
-              开始（演示）
+              <HugeiconsIcon icon={PlayIcon} aria-hidden={true} />
+              开始处理
             </Button>
             <Button
               type="button"
               size="sm"
               variant="ghost"
-              className="h-7 text-[11px]"
               onClick={() => onCancel(job.id)}
             >
+              <HugeiconsIcon icon={Cancel01Icon} aria-hidden={true} />
               取消
             </Button>
           </>
         ) : null}
         {running ? (
-          <Button
-            type="button"
-            size="sm"
-            variant="ghost"
-            className="h-7 text-[11px]"
-            onClick={() => onCancel(job.id)}
-          >
+          <Button type="button" size="sm" variant="ghost" onClick={() => onCancel(job.id)}>
+            <HugeiconsIcon icon={Cancel01Icon} aria-hidden={true} />
             取消
           </Button>
         ) : null}
         {terminal && jobCanRetry(job) ? (
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            className="h-7 text-[11px]"
-            onClick={() => onRetry(job.id)}
-          >
+          <Button type="button" size="sm" variant="outline" onClick={() => onRetry(job.id)}>
+            <HugeiconsIcon icon={Refresh01Icon} aria-hidden={true} />
             重试
           </Button>
         ) : null}
       </div>
-    </div>
+    </article>
   )
 }
 
 function App() {
+  const [shellPage, setShellPage] = useState<ShellPage>('import')
   const [mode, setMode] = useState<WorkspaceMode>('lossless')
-  const [demoHasActiveJobs, setDemoHasActiveJobs] = useState(false)
+  const [losslessOptions, setLosslessOptions] = useState(defaultLosslessOptions)
+  const [convertOptions, setConvertOptions] = useState(defaultConvertOptions)
 
   const output = useOutputSettings()
   const queueBridge = useJobQueue()
   const {
     jobs,
     isTauri,
-    hasActiveJobs: tauriActive,
     enqueuePaths,
     cancelJob,
     retryJob,
-    clearCompleted,
-    devStartJob,
+    startJob,
   } = queueBridge
 
-  const queueVisible = isTauri ? jobs.length > 0 : demoHasActiveJobs
-  const queueSubtitle = isTauri
-    ? tauriActive
-      ? '含进行中任务'
-      : jobs.length > 0
-        ? '等待处理'
-        : '统一队列'
-    : '演示模式'
-
-  const toggleDemoActiveJobs = useCallback(() => {
-    setDemoHasActiveJobs((v) => !v)
+  const handleLosslessOptionsChange = useCallback((next: JobOptions) => {
+    setLosslessOptions((prev) => {
+      if (Boolean(prev.losslessWriteEvenIfLarger) !== Boolean(next.losslessWriteEvenIfLarger)) {
+        void invoke('set_lossless_prefs', {
+          payload: { losslessWriteEvenIfLarger: Boolean(next.losslessWriteEvenIfLarger) },
+        })
+      }
+      return next
+    })
   }, [])
 
-  const modeLabel = mode === 'lossless' ? '无损压缩' : '格式转换'
+  useEffect(() => {
+    if (!isTauri) return
+    let unlisten: UnlistenFn | undefined
+    const run = async () => {
+      try {
+        const snap = await invoke<{ losslessWriteEvenIfLarger: boolean }>('get_lossless_prefs')
+        setLosslessOptions((o) => ({
+          ...o,
+          losslessWriteEvenIfLarger: snap.losslessWriteEvenIfLarger,
+        }))
+        unlisten = await listen<{ losslessWriteEvenIfLarger: boolean }>(
+          'lossless-prefs-updated',
+          (e) => {
+            setLosslessOptions((o) => ({
+              ...o,
+              losslessWriteEvenIfLarger: e.payload.losslessWriteEvenIfLarger,
+            }))
+          },
+        )
+      } catch {
+        /* 读取失败时保留组件内默认 */
+      }
+    }
+    void run()
+    return () => {
+      void unlisten?.()
+    }
+  }, [isTauri])
 
-  const kind = mode === 'lossless' ? 'lossless' : 'convert'
-
-  const handleEnqueueDemo = useCallback(async () => {
-    const fake = `/demo/sample-${Date.now()}.png`
-    await enqueuePaths([fake], kind)
-  }, [enqueuePaths, kind])
-
-  const main = (
-    <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4">
-      <div className="flex flex-wrap items-center gap-2">
-        <h1 className="text-lg font-semibold">工作区</h1>
-        <Badge variant="secondary">{modeLabel}</Badge>
-        {isTauri ? (
-          <Badge variant="outline" className="font-normal">
-            Tauri 已连接
-          </Badge>
-        ) : null}
-      </div>
-      <Card className="min-h-[12rem] flex-1 border-dashed">
-        <CardHeader>
-          <CardTitle className="text-base">拖入图片</CardTitle>
-          <CardDescription>
-            将文件或文件夹拖到此处；当前可用下方按钮模拟入队（开发）
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="flex flex-1 flex-col items-center justify-center gap-3 text-center text-sm text-muted-foreground">
-          <p>占位：拖放区域</p>
-          {isTauri ? (
-            <div className="flex flex-wrap justify-center gap-2">
-              <Button type="button" size="sm" onClick={() => void handleEnqueueDemo()}>
-                入队测试文件
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={() => void clearCompleted()}
-              >
-                清空已完成
-              </Button>
-            </div>
-          ) : (
-            <p className="text-xs">在浏览器预览中请用侧栏「预览三栏」；入队需 `pnpm tauri dev`</p>
-          )}
-          <Separator className="max-w-xs" />
-          <p className="text-xs">参数与输出选项将出现在此处</p>
-        </CardContent>
-      </Card>
-
-      {isTauri ? (
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base">输出位置</CardTitle>
-            <CardDescription>
-              与产品规范一致：默认与源文件同目录；固定目录未选择前仍按同目录处理。
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="flex flex-col gap-3 text-sm">
-            <div className="flex flex-wrap gap-2">
-              <Button
-                type="button"
-                size="sm"
-                variant={
-                  output.settings.mode === 'alongsideSource' ? 'secondary' : 'outline'
-                }
-                onClick={() => void output.setAlongsideSource()}
-              >
-                与源文件同目录
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant={
-                  output.settings.mode === 'fixedDirectory' ? 'secondary' : 'outline'
-                }
-                onClick={() => void output.setFixedDirectoryModePending()}
-              >
-                固定输出目录
-              </Button>
-            </div>
-            {output.settings.mode === 'fixedDirectory' ? (
-              <div className="flex flex-col gap-2 rounded-md border border-dashed border-border p-3">
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="default"
-                  className="w-fit"
-                  onClick={() => void output.pickFixedDirectory()}
-                >
-                  选择文件夹…
-                </Button>
-                <p className="break-all text-xs text-muted-foreground">
-                  {output.settings.fixedDirectory
-                    ? `当前：${output.settings.fixedDirectory}`
-                    : '尚未选择目录（写入时将回退为与源同目录）'}
-                </p>
-              </div>
-            ) : null}
-          </CardContent>
-        </Card>
-      ) : null}
-    </div>
+  const handleStillSaveLossless = useCallback(
+    async (job: Job) => {
+      if (!isTauri) return
+      try {
+        await invoke('set_lossless_prefs', {
+          payload: { losslessWriteEvenIfLarger: true },
+        })
+        setLosslessOptions((o) => ({ ...o, losslessWriteEvenIfLarger: true }))
+        const merged: JobOptions = {
+          ...defaultLosslessOptions(),
+          ...job.options,
+          losslessWriteEvenIfLarger: true,
+        }
+        await retryJob(job.id, merged)
+        await startJob(job.id)
+      } catch {
+        /* 忽略 */
+      }
+    },
+    [isTauri, retryJob, startJob],
   )
 
-  const queue = (
-    <div className="space-y-2 p-3 text-sm">
-      {jobs.length === 0 ? (
-        <p className="text-muted-foreground">
-          暂无任务。处理开始后，进度与结果将显示在这里。
+  const modeLabel = mode === 'lossless' ? '无损压缩' : '格式转换'
+  const kind = mode === 'lossless' ? 'lossless' : 'convert'
+  const jobOptions = mode === 'lossless' ? losslessOptions : convertOptions
+  const setJobOptions =
+    mode === 'lossless' ? handleLosslessOptionsChange : setConvertOptions
+
+  const filteredJobs = useMemo(() => jobs.filter((j) => j.kind === kind), [jobs, kind])
+
+  const queueSubtitle = useMemo(() => {
+    const n = filteredJobs.length
+    if (n === 0) return '暂无任务，添加图片后将显示在此'
+    if (filteredJobs.some(jobIsRunning)) return `共 ${n} 条 · 含进行中`
+    return `共 ${n} 条`
+  }, [filteredJobs])
+
+  const importPane = (
+    <ImageImportCard
+      kind={kind}
+      modeLabel={modeLabel}
+      jobOptions={jobOptions}
+      enqueuePaths={enqueuePaths}
+    />
+  )
+
+  const settingsPane = (
+    <SettingsPage
+      isTauri={isTauri}
+      mode={mode}
+      jobOptions={jobOptions}
+      onJobOptionsChange={setJobOptions}
+      output={output}
+    />
+  )
+
+  const taskPane = (
+    <div className="space-y-3 p-4 font-sans text-sm" role="list" aria-label="任务列表">
+      {filteredJobs.length === 0 ? (
+        <p
+          className="flex flex-col items-center gap-3 px-2 py-10 text-center text-muted-foreground"
+          role="status"
+        >
+          <HugeiconsIcon
+            icon={InboxIcon}
+            size={32}
+            aria-hidden={true}
+            className="text-primary/50"
+          />
+          <span className="max-w-[14rem] text-xs leading-relaxed">
+            当前模式下暂无任务。添加图片或切换左侧菜单后，进度将显示在这里。
+          </span>
         </p>
       ) : (
-        jobs.map((job) => (
-          <JobRow
-            key={job.id}
-            job={job}
-            onCancel={(id) => void cancelJob(id)}
-            onRetry={(id) => void retryJob(id)}
-            onDevStart={(id) => void devStartJob(id)}
-          />
+        filteredJobs.map((job) => (
+          <div key={job.id} role="listitem">
+            <JobRow
+              job={job}
+              onCancel={(id) => void cancelJob(id)}
+              onRetry={(id, opts) => void retryJob(id, opts)}
+              onStart={(id) => void startJob(id)}
+              onStillSaveLossless={(j) => void handleStillSaveLossless(j)}
+            />
+          </div>
         ))
       )}
     </div>
@@ -254,11 +423,12 @@ function App() {
     <AppShell
       mode={mode}
       onModeChange={setMode}
-      queueVisible={queueVisible}
+      shellPage={shellPage}
+      onShellPageChange={setShellPage}
       queueSubtitle={queueSubtitle}
-      onToggleDemoActiveJobs={isTauri ? undefined : toggleDemoActiveJobs}
-      main={main}
-      queue={queue}
+      importPane={importPane}
+      taskPane={taskPane}
+      settingsPane={settingsPane}
     />
   )
 }

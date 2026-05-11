@@ -70,11 +70,45 @@ impl JobStatus {
     }
 }
 
-/// 管线参数占位（后续接编码器时扩展）
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// 转换目标格式（`convert` 任务；未指定时后端默认 WebP）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ConvertTargetFormat {
+    Jpeg,
+    Png,
+    Webp,
+}
+
+/// 管线参数（与前端 camelCase 对齐）
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct JobOptions {
+    #[serde(default)]
     pub strip_metadata: bool,
+    /// 无损管线在 `new_len >= orig_len` 时仍写出 `_origami` 文件（默认 false 保持跳过）
+    #[serde(default)]
+    pub lossless_write_even_if_larger: bool,
+    #[serde(default)]
+    pub target_format: Option<ConvertTargetFormat>,
+    #[serde(default)]
+    pub jpeg_quality: Option<u8>,
+    #[serde(default)]
+    pub webp_lossless: Option<bool>,
+    #[serde(default)]
+    pub webp_quality: Option<f32>,
+}
+
+impl Default for JobOptions {
+    fn default() -> Self {
+        Self {
+            strip_metadata: false,
+            lossless_write_even_if_larger: false,
+            target_format: None,
+            jpeg_quality: None,
+            webp_lossless: None,
+            webp_quality: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -86,6 +120,18 @@ pub struct Job {
     pub status: JobStatus,
     pub options: JobOptions,
     pub created_at_ms: i64,
+    /// 入队后首次 `start` 时由后端填入（字节）
+    #[serde(default)]
+    pub input_size_bytes: Option<u64>,
+    /// 成功写出输出文件后填入；跳过优化时保持 `None`
+    #[serde(default)]
+    pub output_size_bytes: Option<u64>,
+    /// 源文件格式展示名（如 PNG）
+    #[serde(default)]
+    pub source_format_label: Option<String>,
+    /// 目标格式展示名（转换任务为输出格式；无损为同家族格式）
+    #[serde(default)]
+    pub target_format_label: Option<String>,
 }
 
 impl Job {
@@ -97,6 +143,10 @@ impl Job {
             status: JobStatus::Queued,
             options,
             created_at_ms: now_ms(),
+            input_size_bytes: None,
+            output_size_bytes: None,
+            source_format_label: None,
+            target_format_label: None,
         }
     }
 }
@@ -129,5 +179,15 @@ mod tests {
             s.contains("queued"),
             "JobStatus::Queued JSON should mention queued, got: {s}"
         );
+    }
+
+    #[test]
+    fn job_json_id_is_string() {
+        let j = Job::new("/tmp/x.png".into(), JobKind::Lossless, JobOptions::default());
+        let v = serde_json::to_value(&j).unwrap();
+        assert!(v["id"].is_string(), "id field: {:?}", v["id"]);
+        let arr = vec![j.clone()];
+        let v2 = serde_json::to_value(&arr).unwrap();
+        assert!(v2[0]["id"].is_string());
     }
 }

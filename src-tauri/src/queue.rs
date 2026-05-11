@@ -61,15 +61,39 @@ impl JobQueue {
         &mut self,
         id: &JobId,
         output_path: Option<String>,
+        output_size_bytes: Option<u64>,
     ) -> Result<(), QueueError> {
         let job = self.job_mut(id).ok_or(QueueError::NotFound)?;
         match &job.status {
             JobStatus::Running { .. } => {
+                job.output_size_bytes = output_size_bytes;
                 job.status = JobStatus::Succeeded { output_path };
                 Ok(())
             }
             s => Err(QueueError::InvalidTransition(format!(
                 "complete_success from {s:?}"
+            ))),
+        }
+    }
+
+    /// 任务已开始后写入体积与格式展示字段（供前端进度区展示）
+    pub fn set_job_file_stats(
+        &mut self,
+        id: &JobId,
+        input_size_bytes: u64,
+        source_format_label: String,
+        target_format_label: String,
+    ) -> Result<(), QueueError> {
+        let job = self.job_mut(id).ok_or(QueueError::NotFound)?;
+        match &job.status {
+            JobStatus::Running { .. } => {
+                job.input_size_bytes = Some(input_size_bytes);
+                job.source_format_label = Some(source_format_label);
+                job.target_format_label = Some(target_format_label);
+                Ok(())
+            }
+            s => Err(QueueError::InvalidTransition(format!(
+                "set_job_file_stats from {s:?}"
             ))),
         }
     }
@@ -100,16 +124,35 @@ impl JobQueue {
         }
     }
 
-    /// 失败或已取消的任务回到 `Queued`（供重试）
-    pub fn retry(&mut self, id: &JobId) -> Result<(), QueueError> {
+    /// 失败、已取消，或无损「成功但未写出」的任务回到 `Queued`（供重试）
+    pub fn retry(
+        &mut self,
+        id: &JobId,
+        options_override: Option<JobOptions>,
+    ) -> Result<(), QueueError> {
         let job = self.job_mut(id).ok_or(QueueError::NotFound)?;
-        match &job.status {
-            JobStatus::Failed { .. } | JobStatus::Cancelled => {
-                job.status = JobStatus::Queued;
-                Ok(())
-            }
-            s => Err(QueueError::InvalidTransition(format!("retry from {s:?}"))),
+        let allowed = matches!(
+            &job.status,
+            JobStatus::Failed { .. } | JobStatus::Cancelled
+        ) || matches!(
+            (&job.kind, &job.status),
+            (JobKind::Lossless, JobStatus::Succeeded { output_path: None })
+        );
+        if !allowed {
+            return Err(QueueError::InvalidTransition(format!(
+                "retry from {:?}",
+                job.status
+            )));
         }
+        if let Some(o) = options_override {
+            job.options = o;
+        }
+        job.status = JobStatus::Queued;
+        job.input_size_bytes = None;
+        job.output_size_bytes = None;
+        job.source_format_label = None;
+        job.target_format_label = None;
+        Ok(())
     }
 
     /// 移除终态任务（成功 / 失败 / 已取消）
@@ -138,9 +181,7 @@ mod tests {
     use crate::models::JobKind;
 
     fn sample_opts() -> JobOptions {
-        JobOptions {
-            strip_metadata: false,
-        }
+        JobOptions::default()
     }
 
     #[test]
@@ -157,7 +198,7 @@ mod tests {
         ));
         assert!(q.has_active_jobs());
 
-        q.complete_success(&id, Some("/tmp/a_opt.png".into()))
+        q.complete_success(&id, Some("/tmp/a_opt.png".into()), Some(12))
             .unwrap();
         assert!(matches!(
             q.job(&id).unwrap().status,
@@ -207,7 +248,7 @@ mod tests {
         let a = q.enqueue("/a.png".into(), JobKind::Lossless, sample_opts());
         let b = q.enqueue("/b.png".into(), JobKind::Lossless, sample_opts());
         q.start(&a).unwrap();
-        q.complete_success(&a, None).unwrap();
+        q.complete_success(&a, None, None).unwrap();
         q.cancel(&b).unwrap();
         assert_eq!(q.jobs().len(), 2);
         q.clear_completed();
@@ -236,8 +277,22 @@ mod tests {
         let id = q.enqueue("/c.png".into(), JobKind::Convert, sample_opts());
         q.start(&id).unwrap();
         q.complete_failure(&id, "x".into()).unwrap();
-        q.retry(&id).unwrap();
+        q.retry(&id, None).unwrap();
         assert!(matches!(q.job(&id).unwrap().status, JobStatus::Queued));
+    }
+
+    #[test]
+    fn retry_lossless_skip_success_back_to_queued() {
+        let mut q = JobQueue::new();
+        let id = q.enqueue("/c.png".into(), JobKind::Lossless, sample_opts());
+        q.start(&id).unwrap();
+        q.complete_success(&id, None, None).unwrap();
+        let mut patched = sample_opts();
+        patched.lossless_write_even_if_larger = true;
+        q.retry(&id, Some(patched)).unwrap();
+        let j = q.job(&id).unwrap();
+        assert!(matches!(j.status, JobStatus::Queued));
+        assert!(j.options.lossless_write_even_if_larger);
     }
 
     #[test]

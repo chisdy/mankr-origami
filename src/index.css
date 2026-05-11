@@ -1,21 +1,140 @@
 @import 'tailwindcss';
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
-@import "@fontsource-variable/geist";
 
 @custom-variant dark (&:is(.dark *));
 
 body {
   margin: 0;
+  touch-action: manipulation;
 }
 
 #root {
   min-height: 100vh;
 }
 
+/* 页面入场：主内容区子块依次浮现 */
+@keyframes origami-rise {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.origami-stagger > * {
+  opacity: 0;
+  animation: origami-rise 0.55s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .origami-stagger > * {
+    opacity: 1;
+    animation: none;
+    transform: none;
+  }
+}
+
+.origami-stagger > *:nth-child(1) {
+  animation-delay: 0.04s;
+}
+.origami-stagger > *:nth-child(2) {
+  animation-delay: 0.1s;
+}
+.origami-stagger > *:nth-child(3) {
+  animation-delay: 0.16s;
+}
+.origami-stagger > *:nth-child(4) {
+  animation-delay: 0.22s;
+}
+.origami-stagger > *:nth-child(5) {
+  animation-delay: 0.28s;
+}
+.origami-stagger > *:nth-child(6) {
+  animation-delay: 0.34s;
+}
+
+/* iOS 26 / Apple HIG Design Style */
+.origami-canvas {
+  position: relative;
+  isolation: isolate;
+  background-color: #F2F2F7;
+  /* Subtle, vibrant iOS-style mesh gradient background */
+  background-image:
+    radial-gradient(ellipse 80% 80% at 20% -10%, oklch(0.9 0.08 260 / 0.5), transparent 50%),
+    radial-gradient(ellipse 70% 70% at 90% 110%, oklch(0.85 0.1 320 / 0.4), transparent 50%),
+    linear-gradient(135deg, oklch(0.98 0 0) 0%, oklch(0.95 0.02 260) 100%);
+}
+
+.origami-canvas::before {
+  display: none; /* No noise for clean iOS style */
+}
+
+.origami-canvas > * {
+  position: relative;
+  z-index: 1;
+}
+
+/* 侧栏：iOS 侧边栏质感 (Vibrancy) */
+.origami-rail {
+  background: rgba(255, 255, 255, 0.65);
+  backdrop-filter: blur(24px) saturate(180%);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  border-right: 0.5px solid rgba(0, 0, 0, 0.08);
+}
+
+/* 任务区：iOS 底板 */
+.origami-fold-panel {
+  background: rgba(242, 242, 247, 0.85);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border-top: 0.5px solid rgba(0, 0, 0, 0.08);
+}
+
+/* 导入区：iOS 导航栏/主视窗质感 */
+.origami-import-deck {
+  background: transparent;
+  border-bottom: 0.5px solid rgba(0, 0, 0, 0.05);
+}
+
+/* 拖入高亮 / 进行中任务：iOS 焦点蓝辉光 */
+.origami-drop-glow {
+  box-shadow: 0 0 0 4px rgba(0, 122, 255, 0.3);
+  border-color: #007AFF !important;
+  background: rgba(0, 122, 255, 0.05) !important;
+}
+
+.origami-job-running {
+  box-shadow: 0 4px 20px -4px rgba(0, 122, 255, 0.2);
+}
+
+/* 菜单选中：iOS 列表项选中态 */
+.origami-nav-active {
+  background: rgba(0, 122, 255, 0.1) !important;
+  color: #007AFF !important;
+  box-shadow: none;
+}
+.origami-nav-active svg {
+  color: #007AFF !important;
+}
+
+/* 卡片：iOS 毛玻璃弹窗 / 组件块 (Squircle) */
+.origami-glass {
+  background: rgba(255, 255, 255, 0.75);
+  backdrop-filter: blur(24px) saturate(180%);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  border: 0.5px solid rgba(0, 0, 0, 0.08);
+  box-shadow: 0 8px 32px -8px rgba(0, 0, 0, 0.06);
+  border-radius: 20px; /* Squircle approximation */
+}
+
 @theme inline {
-  --font-heading: var(--font-sans);
-  --font-sans: 'Geist Variable', sans-serif;
+  --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Helvetica Neue", sans-serif;
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
+  --font-heading: var(--font-display);
   --color-sidebar-ring: var(--sidebar-ring);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -56,83 +175,77 @@ body {
   --radius-4xl: calc(var(--radius) * 2.6);
 }
 
+/* iOS 26 亮色主题：纯净白/灰底 + SF Blue 强调色 */
 :root {
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.145 0 0);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.145 0 0);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.145 0 0);
-  --primary: oklch(0.205 0 0);
-  --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.97 0 0);
-  --secondary-foreground: oklch(0.205 0 0);
-  --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
-  --accent: oklch(0.97 0 0);
-  --accent-foreground: oklch(0.205 0 0);
-  --destructive: oklch(0.577 0.245 27.325);
-  --border: oklch(0.922 0 0);
-  --input: oklch(0.922 0 0);
-  --ring: oklch(0.708 0 0);
-  --chart-1: oklch(0.87 0 0);
-  --chart-2: oklch(0.556 0 0);
-  --chart-3: oklch(0.439 0 0);
-  --chart-4: oklch(0.371 0 0);
-  --chart-5: oklch(0.269 0 0);
-  --radius: 0.625rem;
-  --sidebar: oklch(0.985 0 0);
-  --sidebar-foreground: oklch(0.145 0 0);
-  --sidebar-primary: oklch(0.205 0 0);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.97 0 0);
-  --sidebar-accent-foreground: oklch(0.205 0 0);
-  --sidebar-border: oklch(0.922 0 0);
-  --sidebar-ring: oklch(0.708 0 0);
-}
-
-.dark {
-  --background: oklch(0.145 0 0);
-  --foreground: oklch(0.985 0 0);
-  --card: oklch(0.205 0 0);
-  --card-foreground: oklch(0.985 0 0);
-  --popover: oklch(0.205 0 0);
-  --popover-foreground: oklch(0.985 0 0);
-  --primary: oklch(0.922 0 0);
-  --primary-foreground: oklch(0.205 0 0);
-  --secondary: oklch(0.269 0 0);
-  --secondary-foreground: oklch(0.985 0 0);
-  --muted: oklch(0.269 0 0);
-  --muted-foreground: oklch(0.708 0 0);
-  --accent: oklch(0.269 0 0);
-  --accent-foreground: oklch(0.985 0 0);
-  --destructive: oklch(0.704 0.191 22.216);
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.556 0 0);
-  --chart-1: oklch(0.87 0 0);
-  --chart-2: oklch(0.556 0 0);
-  --chart-3: oklch(0.439 0 0);
-  --chart-4: oklch(0.371 0 0);
-  --chart-5: oklch(0.269 0 0);
-  --sidebar: oklch(0.205 0 0);
-  --sidebar-foreground: oklch(0.985 0 0);
-  --sidebar-primary: oklch(0.488 0.243 264.376);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.269 0 0);
-  --sidebar-accent-foreground: oklch(0.985 0 0);
-  --sidebar-border: oklch(1 0 0 / 10%);
-  --sidebar-ring: oklch(0.556 0 0);
+  --background: #FFFFFF;
+  --foreground: #1C1C1E;
+  --card: #FFFFFF;
+  --card-foreground: #1C1C1E;
+  --popover: #FFFFFF;
+  --popover-foreground: #1C1C1E;
+  /* iOS System Blue */
+  --primary: #007AFF;
+  --primary-foreground: #FFFFFF;
+  --secondary: #F2F2F7;
+  --secondary-foreground: #1C1C1E;
+  --muted: #F2F2F7;
+  --muted-foreground: #8E8E93;
+  /* iOS Green for success/accent */
+  --accent: #34C759;
+  --accent-foreground: #FFFFFF;
+  --destructive: #FF3B30;
+  --border: rgba(60, 60, 67, 0.12);
+  --input: rgba(60, 60, 67, 0.12);
+  --ring: rgba(0, 122, 255, 0.5);
+  --chart-1: #007AFF;
+  --chart-2: #5856D6;
+  --chart-3: #FF9500;
+  --chart-4: #FF2D55;
+  --chart-5: #34C759;
+  --radius: 12px;
+  --sidebar: #F2F2F7;
+  --sidebar-foreground: #1C1C1E;
+  --sidebar-primary: #007AFF;
+  --sidebar-primary-foreground: #FFFFFF;
+  --sidebar-accent: #E5E5EA;
+  --sidebar-accent-foreground: #1C1C1E;
+  --sidebar-border: rgba(60, 60, 67, 0.12);
+  --sidebar-ring: rgba(0, 122, 255, 0.5);
 }
 
 @layer base {
   * {
     @apply border-border outline-ring/50;
   }
+  html {
+    @apply font-sans antialiased;
+  }
   body {
     @apply bg-background text-foreground;
   }
-  html {
-    @apply font-sans;
-  }
+}
+
+/* 进度条：iOS 系统蓝渐变 */
+[data-slot='progress-indicator'] {
+  background: linear-gradient(
+    90deg,
+    #007AFF 0%,
+    #419CFF 100%
+  );
+}
+
+[data-slot='progress'] {
+  @apply bg-muted/80;
+}
+
+/* 表单控件与焦点对比度 */
+select:focus-visible,
+input[type='checkbox']:focus-visible,
+input[type='range']:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+input[type='range'] {
+  accent-color: var(--primary);
 }

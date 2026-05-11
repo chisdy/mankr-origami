@@ -15,7 +15,7 @@ name = "app_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
-tauri-build = { version = "2.6.1" }
+tauri-build = { version = "2.6.1", features = [] }
 
 [dependencies]
 serde_json = "1.0"
@@ -23,7 +23,15 @@ serde = { version = "1.0", features = ["derive"] }
 thiserror = "2"
 uuid = { version = "1", features = ["v4", "serde"] }
 log = "0.4"
-tauri = { version = "2.11.1" }
+tauri = { version = "2.11.1", features = [] }
 tauri-plugin-log = "2"
 tauri-plugin-dialog = "2"
 tauri-plugin-fs = "2"
+tauri-plugin-store = "2"
+# PNG 极限体积可选 oxipng；当前 MVP 使用 image + zlib Best 压缩即可。
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+tokio = { version = "1", features = ["sync", "rt"] }
+webp = "0.3"
+
+[dev-dependencies]
+tempfile = "3"
