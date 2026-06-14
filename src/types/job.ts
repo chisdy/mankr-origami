@@ -1,13 +1,16 @@
-/** 与 Rust `models::Job` / `JobStatus`（serde camelCase）对齐 */
-
+/** 与 Rust `models::Job` / `JobStatus`（serde camelCase）对齐。
+ *
+ * serde 默认外部标签表示：单元变体序列化为**裸字符串**，结构变体序列化为**标签对象**。
+ * 即 `Queued` → `"queued"`、`Cancelled` → `"cancelled"`；`Running{..}` → `{running:{progress}}` 等。
+ * 判断函数须同时处理字符串与对象两种形态，勿对 status 直接用 `in`（字符串上会抛 TypeError）。 */
 export type JobKind = 'lossless' | 'convert'
 
 export type JobStatus =
-  | { queued: null }
+  | 'queued'
   | { running: { progress: number | null } }
   | { succeeded: { outputPath: string | null } }
   | { failed: { message: string } }
-  | { cancelled: null }
+  | 'cancelled'
 
 export type JobOptions = {
   stripMetadata: boolean
@@ -39,8 +42,7 @@ export function isRecord(v: unknown): v is Record<string, unknown> {
 }
 
 export function jobIsSucceeded(j: Job): boolean {
-  const s = j.status
-  return isRecord(s) && 'succeeded' in s
+  return isRecord(j.status) && 'succeeded' in j.status
 }
 
 /** 仅在 `jobIsSucceeded` 为真时有意义；异常 payload 时返回 `undefined` */
@@ -56,22 +58,28 @@ export function jobSucceededOutputPath(
   return undefined
 }
 
-/** 避免 `in` 作用在 null/undefined 上导致整页崩溃 */
+/** 避免 `in` 作用在 null/undefined/string 上导致整页崩溃 */
 export function jobIsRunning(j: Job): boolean {
   return isRecord(j.status) && 'running' in j.status
 }
 
+export function jobIsQueued(j: Job): boolean {
+  return j.status === 'queued'
+}
+
 export function jobIsTerminal(j: Job): boolean {
   const s = j.status
-  if (!isRecord(s)) return false
-  return (
-    'succeeded' in s || 'failed' in s || 'cancelled' in s
-  )
+  // 字符串态只可能是 'queued' | 'cancelled'（serde 单元变体）；仅 cancelled 为终态
+  if (typeof s === 'string') return s === 'cancelled'
+  return 'succeeded' in s || 'failed' in s || 'cancelled' in s
 }
 
 export function jobCanRetry(j: Job): boolean {
   const s = j.status
-  if (!isRecord(s)) return false
+  if (typeof s === 'string') {
+    // 字符串态里仅 cancelled 可重试（queued 本就处于待处理，无需 retry）
+    return s === 'cancelled'
+  }
   if ('failed' in s || 'cancelled' in s) return true
   if (
     j.kind === 'lossless' &&
@@ -86,7 +94,7 @@ export function jobCanRetry(j: Job): boolean {
 /** 失败任务的后端错误文案，便于排查「无法打开图片」等真实错误 */
 export function jobFailedMessage(j: Job): string | undefined {
   const s = j.status
-  if (!isRecord(s) || !('failed' in s)) return undefined
+  if (typeof s === 'string' || !isRecord(s) || !('failed' in s)) return undefined
   const inner = (s as { failed?: unknown }).failed
   if (!isRecord(inner) || typeof inner.message !== 'string') return undefined
   const t = inner.message.trim()

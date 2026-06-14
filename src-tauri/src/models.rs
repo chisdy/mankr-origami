@@ -83,7 +83,8 @@ pub enum ConvertTargetFormat {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct JobOptions {
-    #[serde(default)]
+    /// 默认 `true`，与 ImageOptim 默认剥离非图像块、减小体积的习惯一致。
+    #[serde(default = "default_strip_metadata")]
     pub strip_metadata: bool,
     /// 无损管线在 `new_len >= orig_len` 时仍写出 `_origami` 文件（默认 false 保持跳过）
     #[serde(default)]
@@ -98,10 +99,14 @@ pub struct JobOptions {
     pub webp_quality: Option<f32>,
 }
 
+fn default_strip_metadata() -> bool {
+    true
+}
+
 impl Default for JobOptions {
     fn default() -> Self {
         Self {
-            strip_metadata: false,
+            strip_metadata: true,
             lossless_write_even_if_larger: false,
             target_format: None,
             jpeg_quality: None,
@@ -178,6 +183,32 @@ mod tests {
         assert!(
             s.contains("queued"),
             "JobStatus::Queued JSON should mention queued, got: {s}"
+        );
+    }
+
+    /// 固定 IPC 序列化契约：单元变体序列化为裸字符串，结构变体序列化为对象。
+    /// 前端 `JobStatus` 类型与所有 `in status` 判断须与此对齐，否则 `in` 运算符
+    /// 在字符串上会抛 TypeError（`j.status is not an Object`）。
+    #[test]
+    fn job_status_serialization_contract() {
+        assert_eq!(
+            serde_json::to_string(&JobStatus::Queued).unwrap(),
+            r#""queued""#
+        );
+        assert_eq!(
+            serde_json::to_string(&JobStatus::Cancelled).unwrap(),
+            r#""cancelled""#
+        );
+        let running = serde_json::to_string(&JobStatus::Running { progress: Some(0.5) }).unwrap();
+        assert!(
+            running.starts_with(r#"{"running":{"progress":"#),
+            "Running should serialize as tagged object, got: {running}"
+        );
+        let succeeded =
+            serde_json::to_string(&JobStatus::Succeeded { output_path: None }).unwrap();
+        assert!(
+            succeeded.starts_with(r#"{"succeeded":{"outputPath":"#),
+            "Succeeded should serialize as tagged object with camelCase field, got: {succeeded}"
         );
     }
 

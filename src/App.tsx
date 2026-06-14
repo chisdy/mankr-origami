@@ -4,17 +4,19 @@ import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { HugeiconsIcon } from '@hugeicons/react'
 import {
   Cancel01Icon,
+  Delete01Icon,
   InboxIcon,
   PlayIcon,
   Refresh01Icon,
 } from '@hugeicons/core-free-icons'
+import { toast } from 'sonner'
 import { AppShell, type ShellPage, type WorkspaceMode } from '@/layout/AppShell'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Progress } from '@/components/ui/progress'
 import { ImageImportCard } from '@/features/jobs/ImageImportCard'
 import { SettingsPage } from '@/features/settings/SettingsPage'
-import { defaultConvertOptions, defaultLosslessOptions } from '@/features/jobs/JobOptionsPanel'
+import { defaultConvertOptions, defaultLosslessOptions } from '@/features/jobs/defaults'
 import { useJobQueue } from '@/hooks/use-job-queue'
 import { useOutputSettings } from '@/hooks/use-output-settings'
 import type { Job, JobOptions, JobStatus } from '@/types/job'
@@ -22,6 +24,7 @@ import {
   isRecord,
   jobCanRetry,
   jobFailedMessage,
+  jobIsQueued,
   jobIsRunning,
   jobIsSucceeded,
   jobIsTerminal,
@@ -30,12 +33,16 @@ import {
 import { cn } from '@/lib/utils'
 
 function statusLabel(s: JobStatus | null | undefined): string {
-  if (s == null || typeof s !== 'object') return '未知'
-  if ('queued' in s) return '排队中'
-  if ('running' in s) return '进行中'
-  if ('succeeded' in s) return '已完成'
-  if ('failed' in s) return '失败'
-  if ('cancelled' in s) return '已取消'
+  if (s == null) return '未知'
+  // 单元变体经 serde 序列化为裸字符串
+  if (s === 'queued') return '排队中'
+  if (s === 'cancelled') return '已取消'
+  // 结构变体为标签对象
+  if (isRecord(s)) {
+    if ('running' in s) return '进行中'
+    if ('succeeded' in s) return '已完成'
+    if ('failed' in s) return '失败'
+  }
   return '未知'
 }
 
@@ -120,6 +127,8 @@ function JobRow({
 
   const pathId = `job-path-${job.id}`
   const progressPct = runningProgressPercent(job.status)
+  /** 无损优化耗时不透明（oxipng/Zopfli），用不确定进度避免假百分比停在 28%/32% */
+  const losslessIndeterminate = running && job.kind === 'lossless'
 
   return (
     <article
@@ -157,12 +166,19 @@ function JobRow({
         <div className="mt-2.5 space-y-1.5">
           <div className="flex items-center justify-between gap-2 font-sans text-xs text-muted-foreground">
             <span>进度</span>
-            <span className="tabular-nums text-foreground">{progressPct}%</span>
+            <span className="tabular-nums text-foreground">
+              {losslessIndeterminate ? '计算中' : `${progressPct}%`}
+            </span>
           </div>
           <Progress
             className="h-2 rounded-md"
-            value={progressPct}
-            aria-label={`处理进度 ${progressPct}%`}
+            indeterminate={losslessIndeterminate}
+            value={losslessIndeterminate ? undefined : progressPct}
+            aria-label={
+              losslessIndeterminate
+                ? '正在无损优化，无确定百分比'
+                : `处理进度 ${progressPct}%`
+            }
           />
         </div>
       ) : null}
@@ -288,6 +304,8 @@ function App() {
     cancelJob,
     retryJob,
     startJob,
+    startAllPending,
+    clearCompleted,
   } = queueBridge
 
   const handleLosslessOptionsChange = useCallback((next: JobOptions) => {
@@ -367,6 +385,35 @@ function App() {
     return `共 ${n} 条`
   }, [filteredJobs])
 
+  const hasQueuedJobs = useMemo(
+    () => filteredJobs.some(jobIsQueued),
+    [filteredJobs],
+  )
+
+  const hasTerminalJobs = useMemo(
+    () => filteredJobs.some(jobIsTerminal),
+    [filteredJobs],
+  )
+
+  const handleStartAll = useCallback(async () => {
+    if (!isTauri) return
+    try {
+      const started = await startAllPending(kind)
+      if (started > 0) toast.success(`已开始处理 ${started} 个任务`)
+    } catch (e) {
+      toast.error(String(e))
+    }
+  }, [isTauri, startAllPending, kind])
+
+  const handleClearCompleted = useCallback(async () => {
+    if (!isTauri) return
+    try {
+      await clearCompleted()
+    } catch (e) {
+      toast.error(String(e))
+    }
+  }, [isTauri, clearCompleted])
+
   const importPane = (
     <ImageImportCard
       kind={kind}
@@ -388,6 +435,31 @@ function App() {
 
   const taskPane = (
     <div className="space-y-3 p-4 font-sans text-sm" role="list" aria-label="任务列表">
+      {hasQueuedJobs || hasTerminalJobs ? (
+        <div className="flex items-center justify-between gap-2">
+          {hasTerminalJobs ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              onClick={() => void handleClearCompleted()}
+            >
+              <HugeiconsIcon icon={Delete01Icon} aria-hidden={true} />
+              清空已完成
+            </Button>
+          ) : <span />}
+          {hasQueuedJobs ? (
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => void handleStartAll()}
+            >
+              <HugeiconsIcon icon={PlayIcon} aria-hidden={true} />
+              开始处理全部
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
       {filteredJobs.length === 0 ? (
         <p
           className="flex flex-col items-center gap-3 px-2 py-10 text-center text-muted-foreground"
