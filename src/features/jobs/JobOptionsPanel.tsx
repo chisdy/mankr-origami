@@ -160,32 +160,10 @@ export function JobOptionsPanel({ mode, options, onChange }: JobOptionsPanelProp
           </div>
         ) : null}
 
-        <label htmlFor="convert-strip-meta" className="flex cursor-pointer items-start gap-2.5 border-t border-border/50 pt-3">
-          <input
-            id="convert-strip-meta"
-            type="checkbox"
-            className="mt-1 size-4 shrink-0 rounded border-input bg-background"
-            checked={options.stripMetadata}
-            onChange={(e) =>
-              onChange({ ...options, stripMetadata: e.target.checked })
-            }
-          />
-          <span>剥离元数据</span>
-        </label>
+        <p className="border-t border-border/50 pt-3 font-sans text-xs leading-relaxed text-muted-foreground">
+          格式转换会重新编码图像，EXIF 等元数据默认不保留。如需保留方向、ICC 等信息，请改用「无损压缩」。
+        </p>
       </CardContent>
     </Card>
   )
 }
-
-export const defaultLosslessOptions = (): JobOptions => ({
-  stripMetadata: false,
-  losslessWriteEvenIfLarger: false,
-})
-
-export const defaultConvertOptions = (): JobOptions => ({
-  stripMetadata: false,
-  targetFormat: 'webp',
-  jpegQuality: 85,
-  webpLossless: false,
-  webpQuality: 80,
-})
