@@ -3,12 +3,9 @@ import { invoke } from '@tauri-apps/api/core'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { open } from '@tauri-apps/plugin-dialog'
 import type { OutputSettings } from '@/types/settings'
+import { isTauri } from '@/lib/tauri'
 
 const EVENT_SETTINGS = 'settings-updated'
-
-function isTauri(): boolean {
-  return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
-}
 
 function normalize(s: OutputSettings): OutputSettings {
   return {
@@ -24,11 +21,9 @@ const defaultSettings: OutputSettings = {
 
 export function useOutputSettings() {
   const [settings, setSettings] = useState<OutputSettings>(defaultSettings)
-  const [ready, setReady] = useState(false)
 
   useEffect(() => {
     if (!isTauri()) {
-      setReady(true)
       return
     }
 
@@ -41,8 +36,8 @@ export function useOutputSettings() {
         unlisten = await listen<OutputSettings>(EVENT_SETTINGS, (e) => {
           setSettings(normalize(e.payload))
         })
-      } finally {
-        setReady(true)
+      } catch {
+        /* 读取失败时保留默认设置 */
       }
     }
 
@@ -84,7 +79,6 @@ export function useOutputSettings() {
 
   return {
     settings,
-    ready,
     isTauri: isTauri(),
     setAlongsideSource,
     setFixedDirectoryModePending,

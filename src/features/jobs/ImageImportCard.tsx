@@ -6,15 +6,12 @@ import { FolderUploadIcon, ImageUpload01Icon } from '@hugeicons/core-free-icons'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
+import { isTauri } from '@/lib/tauri'
 import type { JobKind, JobOptions } from '@/types/job'
 
 const IMAGE_FILTER = {
   name: '图片',
-  extensions: ['png', 'jpg', 'jpeg', 'webp'] as string[],
-}
-
-function isTauriEnv(): boolean {
-  return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
+  extensions: ['png', 'jpg', 'jpeg', 'webp', 'heic', 'heif'] as string[],
 }
 
 type ImageImportCardProps = {
@@ -31,7 +28,7 @@ export function ImageImportCard({
   enqueuePaths,
 }: ImageImportCardProps) {
   const [dropHover, setDropHover] = useState(false)
-  const isTauri = isTauriEnv()
+  const inTauri = isTauri()
 
   const runEnqueue = useCallback(
     async (paths: string[]) => {
@@ -47,7 +44,7 @@ export function ImageImportCard({
   )
 
   useEffect(() => {
-    if (!isTauri) return
+    if (!inTauri) return
 
     let unlisten: (() => void) | undefined
 
@@ -78,7 +75,7 @@ export function ImageImportCard({
     return () => {
       unlisten?.()
     }
-  }, [isTauri, runEnqueue])
+  }, [inTauri, runEnqueue])
 
   const pickFiles = useCallback(async () => {
     const selected = await open({
@@ -108,11 +105,11 @@ export function ImageImportCard({
       aria-labelledby="import-card-title"
       className={cn(
         'relative flex min-h-[11rem] flex-col justify-center gap-4 rounded-xl border border-dashed px-4 py-6 transition-[border-color,box-shadow,background-color] duration-300 motion-reduce:transition-none sm:min-h-[12rem] sm:px-6 sm:py-8',
-        isTauri && 'origami-glass shadow-none ring-0',
-        dropHover && isTauri
+        inTauri && 'origami-glass shadow-none ring-0',
+        dropHover && inTauri
           ? 'border-primary/55 bg-primary/12 origami-drop-glow'
           : 'border-border/50 bg-transparent',
-        !isTauri && 'border-border/60 bg-muted/20',
+        !inTauri && 'border-border/60 bg-muted/20',
       )}
     >
       <div
@@ -127,12 +124,12 @@ export function ImageImportCard({
           添加图片
         </h1>
         <p className="mx-auto mt-2 max-w-md font-sans text-xs leading-relaxed text-muted-foreground sm:text-sm">
-          {isTauri
-            ? '将图片或文件夹拖到此处，或使用按钮选择。支持单张、多张或文件夹（文件夹仅扫描直接子文件；JPEG / PNG / WebP）。'
+          {inTauri
+            ? '将图片或文件夹拖到此处，或使用按钮选择。支持 JPEG / PNG / WebP / HEIC（格式转换可将 HEIC 转为其他格式；无损模式不支持 HEIC）。文件夹仅扫描直接子文件。'
             : `当前为「${modeLabel}」；浏览器预览无法访问本机路径，请使用 pnpm tauri dev。`}
         </p>
       </div>
-      {isTauri ? (
+      {inTauri ? (
         <div className="relative flex flex-wrap items-center justify-center gap-2">
           <Button type="button" size="sm" onClick={() => void pickFiles()}>
             <HugeiconsIcon icon={ImageUpload01Icon} aria-hidden={true} />

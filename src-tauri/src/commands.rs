@@ -164,7 +164,7 @@ fn allow_input_path(app: &AppHandle, path: &str) -> Result<(), String> {
 
 /// 将用户拖入/选择的路径展开为图片文件列表（单层目录扫描；去重）。
 fn expand_image_paths(paths: Vec<String>) -> Result<Vec<String>, String> {
-    const IMAGE_EXT: &[&str] = &["png", "jpg", "jpeg", "webp"];
+    const IMAGE_EXT: &[&str] = &["png", "jpg", "jpeg", "webp", "heic", "heif"];
 
     let is_image_file = |p: &Path| -> bool {
         p.extension()
@@ -208,7 +208,7 @@ fn expand_image_paths(paths: Vec<String>) -> Result<Vec<String>, String> {
 
     if out.is_empty() {
         return Err(
-            "未找到 JPEG / PNG / WebP 图片（拖入文件夹时仅扫描直接子文件，不含子目录）".into(),
+            "未找到支持的图片（JPEG / PNG / WebP / HEIC；拖入文件夹时仅扫描直接子文件，不含子目录）".into(),
         );
     }
 
@@ -231,69 +231,33 @@ fn allow_enqueue_sources(app: &AppHandle, raw_paths: &[String]) -> Result<(), St
     Ok(())
 }
 
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DemoFixturePayload {
-    pub kind: JobKind,
-    #[serde(default)]
-    pub options: JobOptions,
-}
-
-/// 生成一张 256×256 渐变 PNG 写入临时目录并入队，便于本地验证管线（无需用户选文件）。
-///
-/// 注：早期实现复用 `testdata/1x1.png` 通过 `include_bytes!` 嵌入，但 1×1 PNG 经过
-/// `CompressionType::Best` 重编码后体积反而略大（69B → 70B），导致无损流程总是
-/// 返回 `written_path: None`，前端展示「已完成 · 未写入新文件」，给用户造成
-/// 「无法压缩成功」的错觉。改为动态生成 256×256 渐变图（默认压缩存盘，约 57KB），
-/// Best 重编码后可稳定缩小到 ~700B，演示更真实。
 #[tauri::command]
-pub fn enqueue_demo_fixture(
+pub async fn enqueue_paths(
     app: AppHandle,
-    state: State<AppState>,
-    payload: DemoFixturePayload,
-) -> Result<Vec<String>, String> {
-    use image::{ImageBuffer, Rgb};
-
-    let dir = std::env::temp_dir().join("mankr-origami-demo");
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let path = dir.join(format!("demo-{}.png", uuid::Uuid::new_v4()));
-
-    let img: ImageBuffer<Rgb<u8>, Vec<u8>> = ImageBuffer::from_fn(256, 256, |x, y| {
-        Rgb([
-            (x.wrapping_add(y) & 0xff) as u8,
-            (x & 0xff) as u8,
-            (y & 0xff) as u8,
-        ])
-    });
-    img.save_with_format(&path, image::ImageFormat::Png)
-        .map_err(|e| format!("写入演示 PNG 失败: {e}"))?;
-
-    let path_str = path.to_string_lossy().to_string();
-    allow_input_path(&app, &path_str)?;
-    let mut q = state.queue.lock().map_err(|e| e.to_string())?;
-    let id = q.enqueue(path_str, payload.kind, payload.options);
-    emit_queue_updated(&app, &q)?;
-    Ok(vec![id.0])
-}
-
-#[tauri::command]
-pub fn enqueue_paths(
-    app: AppHandle,
-    state: State<AppState>,
+    state: State<'_, AppState>,
     payload: EnqueuePayload,
 ) -> Result<Vec<String>, String> {
     if payload.paths.is_empty() {
         return Err("未选择任何文件或文件夹".into());
     }
     allow_enqueue_sources(&app, &payload.paths)?;
-    let expanded = expand_image_paths(payload.paths)?;
+
+    // 目录展开（read_dir + 多次 is_file/is_dir）可能对大文件夹造成数秒级同步 I/O，
+    // 放进 spawn_blocking 以免阻塞 Tauri 的 IPC async runtime。
+    let raw_paths = payload.paths.clone();
+    let expanded = tauri::async_runtime::spawn_blocking(move || expand_image_paths(raw_paths))
+        .await
+        .map_err(|e| format!("展开路径失败: {e}"))??;
+
     for path in &expanded {
         allow_input_path(&app, path)?;
     }
+    let kind = payload.kind;
+    let options = payload.options.clone();
     let mut q = state.queue.lock().map_err(|e| e.to_string())?;
     let mut ids = Vec::with_capacity(expanded.len());
     for path in expanded {
-        let id = q.enqueue(path, payload.kind, payload.options.clone());
+        let id = q.enqueue(path, kind, options.clone());
         ids.push(id.0);
     }
     emit_queue_updated(&app, &q)?;
@@ -344,6 +308,13 @@ pub fn snapshot_queue(state: State<AppState>) -> Result<Vec<Job>, String> {
 /// 将排队任务标为运行中并在后台执行图片管线。
 #[tauri::command]
 pub fn start_job(app: AppHandle, state: State<AppState>, id: String) -> Result<(), String> {
+    start_job_inner(&app, &state, &id)
+}
+
+/// `start_job` 的核心逻辑（可被 `start_all_pending` 复用）。
+fn start_job_inner(app: &AppHandle, state: &State<AppState>, id: &str) -> Result<(), String> {
+    // 影子化为 owned，后续 `id.clone()`（cancel_flags key、异步捕获）保持原语义。
+    let id = id.to_string();
     let job_id = JobId(id.clone());
     let (job, settings) = {
         let mut q = state.queue.lock().map_err(|e| e.to_string())?;
@@ -459,6 +430,13 @@ pub fn start_job(app: AppHandle, state: State<AppState>, id: String) -> Result<(
                         let _ = q.complete_failure(&jid, format!("任务线程异常: {e}"));
                     }
                 }
+            } else if let Ok(Ok(res)) = processed.as_ref() {
+                // 任务在 spawn_blocking 运行期间被取消：编码可能已完成并写出文件，
+                // 但队列状态已是 Cancelled，该输出文件成为孤儿——删除它，避免留下
+                // 用户未要求的产物。仅删本次任务刚写的 written_path，不动源文件。
+                if let Some(ref written) = res.written_path {
+                    let _ = std::fs::remove_file(written);
+                }
             }
             let _ = emit_queue_updated(&app_handle, &q);
         }
@@ -469,4 +447,33 @@ pub fn start_job(app: AppHandle, state: State<AppState>, id: String) -> Result<(
     });
 
     Ok(())
+}
+
+/// 批量启动队列中处于 `Queued` 的任务；可选按 `kind` 过滤。
+///
+/// 规范 §2.1 要求「批量执行」。并发由 `job_semaphore`（上限 2）限流，
+/// 故一次性提交多个任务不会占满 CPU/IO。
+#[tauri::command]
+pub fn start_all_pending(
+    app: AppHandle,
+    state: State<AppState>,
+    kind: Option<JobKind>,
+) -> Result<usize, String> {
+    let ids: Vec<String> = {
+        let q = state.queue.lock().map_err(|e| e.to_string())?;
+        q.jobs()
+            .iter()
+            .filter(|j| matches!(j.status, JobStatus::Queued))
+            .filter(|j| kind.map_or(true, |k| j.kind == k))
+            .map(|j| j.id.0.clone())
+            .collect()
+    };
+    let mut started = 0usize;
+    for id in &ids {
+        match start_job_inner(&app, &state, id) {
+            Ok(()) => started += 1,
+            Err(e) => log::warn!("start_all_pending: 启动 {id} 失败: {e}"),
+        }
+    }
+    Ok(started)
 }

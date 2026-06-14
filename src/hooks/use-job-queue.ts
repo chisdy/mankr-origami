@@ -2,13 +2,9 @@ import { useCallback, useEffect, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import type { Job, JobKind, JobOptions } from '@/types/job'
-import { jobIsRunning } from '@/types/job'
+import { isTauri } from '@/lib/tauri'
 
 const EVENT_QUEUE = 'queue-updated'
-
-function isTauri(): boolean {
-  return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
-}
 
 /** IPC/反序列化异常时避免非数组 payload 导致 `.map` 崩溃白屏 */
 function coerceJobsPayload(data: unknown): Job[] {
@@ -26,11 +22,9 @@ function coerceJobsPayload(data: unknown): Job[] {
 
 export function useJobQueue() {
   const [jobs, setJobs] = useState<Job[]>([])
-  const [bridgeReady, setBridgeReady] = useState(false)
 
   useEffect(() => {
     if (!isTauri()) {
-      setBridgeReady(true)
       return
     }
 
@@ -43,8 +37,8 @@ export function useJobQueue() {
         unlisten = await listen<unknown>(EVENT_QUEUE, (e) => {
           setJobs(coerceJobsPayload(e.payload))
         })
-      } finally {
-        setBridgeReady(true)
+      } catch {
+        /* 加载失败时保留空队列；后续事件会补齐 */
       }
     }
 
@@ -64,16 +58,6 @@ export function useJobQueue() {
           kind,
           options,
         },
-      })
-    },
-    [],
-  )
-
-  const enqueueDemoFixture = useCallback(
-    async (kind: JobKind, options: JobOptions) => {
-      if (!isTauri()) return []
-      return await invoke<string[]>('enqueue_demo_fixture', {
-        payload: { kind, options },
       })
     },
     [],
@@ -104,18 +88,23 @@ export function useJobQueue() {
     await invoke('start_job', { id })
   }, [])
 
-  const hasActiveJobs = jobs.some(jobIsRunning)
+  /** 批量启动当前 kind 下所有 `Queued` 任务；返回已启动数量 */
+  const startAllPending = useCallback(
+    async (kind: JobKind) => {
+      if (!isTauri()) return 0
+      return await invoke<number>('start_all_pending', { kind })
+    },
+    [],
+  )
 
   return {
     jobs,
-    bridgeReady,
-    hasActiveJobs,
     isTauri: isTauri(),
     enqueuePaths,
-    enqueueDemoFixture,
     cancelJob,
     retryJob,
     clearCompleted,
     startJob,
+    startAllPending,
   }
 }

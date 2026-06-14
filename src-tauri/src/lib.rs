@@ -26,13 +26,13 @@ pub fn run() {
             cancel_flags: Mutex::new(std::collections::HashMap::new()),
         })
         .invoke_handler(tauri::generate_handler![
-            commands::enqueue_demo_fixture,
             commands::enqueue_paths,
             commands::cancel_job,
             commands::retry_job,
             commands::clear_completed,
             commands::snapshot_queue,
             commands::start_job,
+            commands::start_all_pending,
             commands::get_output_settings,
             commands::set_output_settings,
             commands::get_lossless_prefs,
@@ -76,6 +76,8 @@ pub fn run() {
                 *g = lw;
             }
             commands::emit_lossless_prefs_updated(&handle, lw)?;
+            // HEIC/HEIF 通过 libheif 挂到 image 解码管线（须在首次 decode 前调用一次）
+            libheif_rs::integration::image::register_all_decoding_hooks();
             Ok(())
         })
         .run(tauri::generate_context!())
